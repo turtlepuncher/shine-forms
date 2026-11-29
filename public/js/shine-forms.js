@@ -25,7 +25,7 @@ class ShineForm {
         if (field.default !== undefined) {
           let val = field.default;
           if (val === 'today' && field.type === 'date') {
-            val = new Date().toISOString().split('T')[0];
+            val = this._madridToday();
           } else if (val === true && field.type === 'checkbox') {
             val = 'yes';
           }
@@ -296,13 +296,32 @@ class ShineForm {
 
   // ─── Date Input ──────────────────────────────────────────
 
+  /** Today's date in Madrid as 'YYYY-MM-DD', built from the formatter's parts
+   *  (never from a locale's printed text): the day the checkout Worker and the
+   *  server count as "today". toISOString() gives the UTC date, which is still
+   *  yesterday from midnight to 01:00 (02:00 in summer) in Madrid. If Intl
+   *  cannot give it, the device's own date. */
+  _madridToday() {
+    try {
+      const parts = {};
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date()).forEach(p => { parts[p.type] = p.value; });
+      if (/^\d{4}$/.test(parts.year) && /^\d{2}$/.test(parts.month) && /^\d{2}$/.test(parts.day)) {
+        return `${parts.year}-${parts.month}-${parts.day}`;
+      }
+    } catch (e) { /* fall through to the device's date */ }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
   _renderDateInput(field) {
     const wrap = document.createElement('div');
     wrap.className = 'sf-date-input';
     const input = document.createElement('input');
     input.type = 'date';
     if (field.min_date === 'today') {
-      input.min = new Date().toISOString().split('T')[0];
+      input.min = this._madridToday();
     }
     input.value = this.values[field.id] || '';
     input.addEventListener('change', (e) => {
