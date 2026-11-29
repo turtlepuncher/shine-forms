@@ -1941,6 +1941,46 @@ function isRangeCovered(slots, startMin, endMin) {
   return cursor >= endMin;
 }
 
+// The moment of her last save as "8 may · 13:42" in Madrid time, or "" when
+// it cannot be read. The server sends "YYYY-MM-DDTHH:MM:SSZ", a UTC instant
+// (utc_now); saves from before 14 Jun 2026 hold "YYYY-MM-DD HH:MM:SS", which is
+// already Madrid wall time and is shown as it is. Anything else (no zone,
+// another shape) shows nothing, so the line never names a wrong day.
+function fmtAvailStamp(ts) {
+  const text = String(ts || "").trim();
+  let day, month, hh, mm;
+  const legacy = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/.exec(text);
+  if (legacy) {
+    day = parseInt(legacy[3], 10);
+    month = parseInt(legacy[2], 10);
+    hh = legacy[4];
+    mm = legacy[5];
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(text)) {
+    const moment = new Date(text);
+    if (isNaN(moment.getTime())) return "";
+    try {
+      const parts = {};
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Madrid", day: "numeric", month: "numeric",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(moment).forEach(p => { parts[p.type] = p.value; });
+      day = parseInt(parts.day, 10);
+      month = parseInt(parts.month, 10);
+      hh = pad2(parseInt(parts.hour, 10) % 24);
+      mm = pad2(parseInt(parts.minute, 10));
+    } catch (e) {
+      return "";
+    }
+  } else {
+    return "";
+  }
+  const monthsEs = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const monthsEn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthName = (currentLang === "en" ? monthsEn : monthsEs)[month - 1];
+  if (!monthName || !(day >= 1 && day <= 31) || !/^\d{2}$/.test(hh) || !/^\d{2}$/.test(mm)) return "";
+  return `${day} ${monthName} · ${hh}:${mm}`;
+}
+
 function renderCurrentSchedule(data) {
   // If a fresh data payload is supplied, hydrate editorState from it.
   // Subsequent re-renders (after a paint, after a language toggle) call
@@ -1952,29 +1992,22 @@ function renderCurrentSchedule(data) {
   const el = document.getElementById("current-schedule");
   if (!el) return;
 
-  // Format timestamp ("2026-05-08 13:42:11" → "8 May 13:42")
+  // When she last saved, as Madrid time ("8 may · 13:42"); see fmtAvailStamp.
   let tsLabel = "";
-  if (currentScheduleData && currentScheduleData.timestamp) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/.exec(currentScheduleData.timestamp);
-    if (m) {
-      const dayNum = parseInt(m[3], 10);
-      const monthIdx = parseInt(m[2], 10) - 1;
-      const monthsEs = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-      const monthsEn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-      const monthName = (currentLang === "en" ? monthsEn : monthsEs)[monthIdx] || "";
-      tsLabel = (currentLang === "en"
-        ? `Last updated ${dayNum} ${monthName} · ${m[4]}:${m[5]}`
-        : `Actualizado el ${dayNum} ${monthName} · ${m[4]}:${m[5]}`);
-      // Where the last save came from. Any value other than these three
-      // (or a missing one) leaves the line exactly as it was before.
-      const src = currentScheduleData.source;
-      const sourceSuffix = {
-        app: { en: " from the app", es: " desde la app" },
-        link: { en: " from the link", es: " desde el enlace" },
-        panel: { en: " by the office", es: " por la oficina" },
-      }[src];
-      if (sourceSuffix) tsLabel += sourceSuffix[currentLang];
-    }
+  const savedWhen = currentScheduleData ? fmtAvailStamp(currentScheduleData.timestamp) : "";
+  if (savedWhen) {
+    tsLabel = (currentLang === "en"
+      ? `Last updated ${savedWhen}`
+      : `Actualizado el ${savedWhen}`);
+    // Where the last save came from. Any value other than these three
+    // (or a missing one) leaves the line exactly as it was before.
+    const src = currentScheduleData.source;
+    const sourceSuffix = {
+      app: { en: " from the app", es: " desde la app" },
+      link: { en: " from the link", es: " desde el enlace" },
+      panel: { en: " by the office", es: " por la oficina" },
+    }[src];
+    if (sourceSuffix) tsLabel += sourceSuffix[currentLang];
   }
 
   // Build day rows from editorState (the editable source of truth)
@@ -2446,7 +2479,7 @@ function setDayGapNote(day, note) {
 // loadCurrentSchedule(), whose only caller was the teacher dropdown.
 const DEMO_SCHEDULE = {
   teacher: "Profe de Prueba",
-  timestamp: "2026-05-01 18:24:00",
+  timestamp: "2026-05-01T16:24:00Z",
   general: {
     mon: "10:00-13:00 | 16:00-20:00",
     tue: "16:00-21:00",
@@ -3285,7 +3318,7 @@ async function submitForm() {
     // {detail} or an unreadable body is not a save.
     if (resp.ok && result && !result.error && result.status === "ok") {
       rebaseAfterSave(result.timestamp);
-      showFeedback("success", result.timestamp);
+      showFeedback("success", fmtAvailStamp(result.timestamp));
     } else {
       showFeedback("error", saveErrorText(result));
     }
@@ -3338,9 +3371,10 @@ function showFeedback(type, detail) {
   if (type === "success") {
     icon.textContent = "\u2705";
     title.textContent = currentLang === "en" ? "Saved!" : "\u00a1Guardado!";
+    const when = detail ? " (" + detail + ")" : "";
     text.textContent = currentLang === "en"
-      ? "Your availability has been updated. (" + detail + ")"
-      : "Tu disponibilidad ha sido actualizada. (" + detail + ")";
+      ? "Your availability has been updated." + when
+      : "Tu disponibilidad ha sido actualizada." + when;
     btn.textContent = currentLang === "en" ? "Submit Another" : "Enviar otra";
   } else {
     icon.textContent = "\u274c";
