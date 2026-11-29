@@ -623,6 +623,21 @@
       bottom: 2px;
       border-radius: 4px;
       cursor: default;
+      /* A <button>, so a keyboard can reach it: no native button look. */
+      display: block;
+      height: calc(100% - 4px);
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      font: inherit;
+      -webkit-appearance: none;
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .current-schedule__segment:focus-visible {
+      outline: 2px solid var(--shine-dark-teal);
+      outline-offset: 1px;
     }
     .current-schedule__segment--general {
       background: var(--shine-green);
@@ -813,6 +828,16 @@
       margin-top: -2px;
     }
     .day-add-btn:hover { background: var(--sf-bg); color: var(--shine-teal); border-color: var(--shine-teal); }
+
+    /* The day's buttons side by side: Add is offered on every day, and
+       Clear joins it when the day has slots in the active mode */
+    .day-actions {
+      grid-column: 2;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+    }
 
     /* Inline from/to editor for the selected slot, shown below the bar */
     .slot-editor {
@@ -1824,17 +1849,6 @@ function loadDataIntoEditorState(data) {
   };
 }
 
-function clearCurrentSchedule() {
-  const el = document.getElementById("current-schedule");
-  if (!el) return;
-  el.classList.add("hidden");
-  el.innerHTML = "";
-  currentScheduleData = null;
-  editorState = null;
-  originalState = null;
-  dragSession = null;
-}
-
 function showCurrentScheduleState(stateClass, message) {
   const el = document.getElementById("current-schedule");
   if (!el) return;
@@ -1971,9 +1985,9 @@ function renderCurrentSchedule(data) {
 
     const segmentsHtml = [
       ...generalSlots.map((s, i) => buildSegmentHtml(s, "general", day,
-        !!(editorSelection && editorSelection.day === day && editorSelection.mode === "general" && editorSelection.index === i))),
+        !!(editorSelection && editorSelection.day === day && editorSelection.mode === "general" && editorSelection.index === i), i)),
       ...urgentSlots.map((s, i) => buildSegmentHtml(s, "urgent", day,
-        !!(editorSelection && editorSelection.day === day && editorSelection.mode === "urgent" && editorSelection.index === i))),
+        !!(editorSelection && editorSelection.day === day && editorSelection.mode === "urgent" && editorSelection.index === i), i)),
     ].filter(Boolean).join("");
 
     // Inline from/to editor for the selected slot - shown directly below the
@@ -2004,18 +2018,21 @@ function renderCurrentSchedule(data) {
           value="${escapeAttr(dayNote)}">`
       : "";
 
-    // Clear-day button (current mode only) - visible when the day has slots
-    // in that mode; when it has none, an add-slot button takes its place.
+    // Add-slot button (current mode) on every day, so a second slot can be
+    // added without a mouse; the clear-day button joins it when the day has
+    // slots in that mode.
     const slotsInActiveMode = currentEditorMode === "general" ? generalSlots : urgentSlots;
-    const dayActionBtnHtml = slotsInActiveMode.length > 0
-      ? `<button type="button" class="day-clear-btn" data-day="${day}" title="${
-          currentLang === 'en' ? 'Clear this day in current paint mode' : 'Borrar este día en el modo activo'
-        }">${currentLang === 'en' ? 'Clear the day' : 'Borrar el día'}</button>`
-      : `<button type="button" class="day-add-btn" data-day="${day}">${
+    const addBtnHtml = `<button type="button" class="day-add-btn" data-day="${day}">${
           currentEditorMode === 'urgent'
             ? (currentLang === 'en' ? '+ Add gap' : '+ Añadir hueco')
             : (currentLang === 'en' ? '+ Add availability' : '+ Añadir disponibilidad')
         }</button>`;
+    const clearBtnHtml = slotsInActiveMode.length > 0
+      ? `<button type="button" class="day-clear-btn" data-day="${day}" title="${
+          currentLang === 'en' ? 'Clear this day in current paint mode' : 'Borrar este día en el modo activo'
+        }">${currentLang === 'en' ? 'Clear the day' : 'Borrar el día'}</button>`
+      : "";
+    const dayActionBtnHtml = `<div class="day-actions">${addBtnHtml}${clearBtnHtml}</div>`;
 
     return `
       <div class="current-schedule__day">
@@ -2053,6 +2070,11 @@ function renderCurrentSchedule(data) {
     </div>
   `;
 
+  // Keyboard use: the redraw below replaces every control of the editor,
+  // which would drop focus to the top of the page. Note where focus belongs
+  // and put it there once the new controls exist.
+  const focusTargets = editorFocusTargets(el);
+
   el.classList.remove("hidden");
   el.innerHTML = `
     <div class="current-schedule__heading">
@@ -2081,9 +2103,31 @@ function renderCurrentSchedule(data) {
   `;
 
   attachEditorHandlers(el);
+  for (const sel of focusTargets) {
+    const target = el.querySelector(sel);
+    if (target) { target.focus(); break; }
+  }
 }
 
-function buildSegmentHtml(slot, kind, day, isSelected) {
+// Where focus goes after renderCurrentSchedule() redraws the editor: the
+// same control when it is still there, otherwise that day's Add button.
+// Empty when focus was not inside the editor (a language switch, a paint).
+function editorFocusTargets(el) {
+  const active = document.activeElement;
+  if (!active || !el.contains(active)) return [];
+  const row = active.closest(".slot-editor");
+  const day = (row && row.dataset.day) || active.dataset.day || "";
+  const addBtn = `.day-add-btn[data-day="${day}"]`;
+  if (active.classList.contains("slot-editor__from")) return [".slot-editor__from", addBtn];
+  if (active.classList.contains("slot-editor__to")) return [".slot-editor__to", addBtn];
+  if (active.classList.contains("slot-editor__done") || active.classList.contains("slot-editor__delete")) return [addBtn];
+  if (active.classList.contains("day-add-btn")) return [".slot-editor__from", addBtn];
+  if (active.classList.contains("day-clear-btn")) return [addBtn];
+  if (active.classList.contains("editor-mode-pill")) return [`.editor-mode-pill[data-mode="${active.dataset.mode}"]`];
+  return [];
+}
+
+function buildSegmentHtml(slot, kind, day, isSelected, index) {
   const startFrac = timeStringToFraction(slot.start);
   const endFrac = timeStringToFraction(slot.end);
   if (startFrac === null || endFrac === null) return "";
@@ -2093,7 +2137,14 @@ function buildSegmentHtml(slot, kind, day, isSelected) {
   const title = `${slot.start}-${slot.end}${slot.note ? " (" + slot.note + ")" : ""}`;
   const dayAttr = day ? ` data-day="${day}"` : "";
   const selectedClass = isSelected ? " current-schedule__segment--selected" : "";
-  return `<div class="current-schedule__segment current-schedule__segment--${kind}${selectedClass}"${dayAttr} data-kind="${kind}" data-start="${slot.start}" data-end="${slot.end}" style="left: ${left.toFixed(2)}%; width: ${width.toFixed(2)}%;" title="${escapeAttr(title)}"></div>`;
+  // A button, so Tab reaches a saved slot and Enter opens its editor. Its
+  // name says what it is: "Editar disponibilidad: Lunes 10:00-13:00".
+  const dayInfo = DAYS.find(d => d.key === day);
+  const verb = kind === "urgent"
+    ? (currentLang === "en" ? "Edit gap" : "Editar hueco")
+    : (currentLang === "en" ? "Edit availability" : "Editar disponibilidad");
+  const label = `${verb}: ${dayInfo ? dayInfo[currentLang] + " " : ""}${title}`;
+  return `<button type="button" class="current-schedule__segment current-schedule__segment--${kind}${selectedClass}"${dayAttr} data-kind="${kind}" data-index="${index}" data-start="${slot.start}" data-end="${slot.end}" style="left: ${left.toFixed(2)}%; width: ${width.toFixed(2)}%;" title="${escapeAttr(title)}" aria-label="${escapeAttr(label)}"></button>`;
 }
 
 // === Event wiring ===
@@ -2134,6 +2185,22 @@ function attachEditorHandlers(rootEl) {
   rootEl.querySelectorAll(".current-schedule__bar--editable").forEach(bar => {
     bar.addEventListener("mousedown", onPaintStart);
     bar.addEventListener("touchstart", onPaintStart, { passive: false });
+  });
+  // Keyboard: Enter or Space on a saved slot opens it in the from/to editor.
+  // Mouse and touch keep going through the bar's paint handlers above.
+  rootEl.querySelectorAll(".current-schedule__segment[data-index]").forEach(seg => {
+    seg.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      const day = seg.dataset.day;
+      const mode = seg.dataset.kind;
+      const index = parseInt(seg.dataset.index, 10);
+      if (!editorState || !editorState[mode] || !(editorState[mode][day] || [])[index]) return;
+      editorSelection = { day, mode, index };
+      renderCurrentSchedule();
+      const from = rootEl.querySelector(".slot-editor__from");
+      if (from) from.focus();
+    });
   });
 }
 
@@ -2275,8 +2342,11 @@ function handlePaint(day, mode, startMin, endMin) {
   }
 }
 
-// Adds a default 18:00-19:00 slot (clamped to the bar) to the active mode for
-// a day with no slots yet in that mode, then selects it.
+// Adds a default slot to the active mode, then selects it: 18:00-19:00
+// (clamped to the bar) on a day with no slots yet in that mode; on a day that
+// has some, the first free hour that does not touch them (from 18:00 on, then
+// from the start of the bar), so it stays a separate slot. A day with no free
+// hour opens its first slot in the editor instead.
 function addDefaultSlot(day) {
   if (!editorState) return;
   const mode = currentEditorMode;
@@ -2287,12 +2357,39 @@ function addDefaultSlot(day) {
     endMin = clampToBar(SCHEDULE_HOUR_START * 60 + 60);
   }
   const slots = editorState[mode][day];
+  if (slots.length > 0) {
+    const free = firstFreeHour(slots);
+    if (!free) {
+      editorSelection = { day, mode, index: 0 };
+      renderCurrentSchedule();
+      return;
+    }
+    [startMin, endMin] = free;
+  }
   const note = mode === "urgent" ? (slots.length > 0 ? (slots[0].note || "") : "") : undefined;
   const updated = addSlotToDay(slots, startMin, endMin, note);
   editorState[mode][day] = updated;
   const newIndex = findSlotIndexContaining(updated, startMin);
   editorSelection = newIndex >= 0 ? { day, mode, index: newIndex } : null;
   renderCurrentSchedule();
+}
+
+// The first hour-long window, on the 15-minute grid, that neither overlaps
+// nor touches any of `slots` (a touching slot would merge into it): from
+// 18:00 to the end of the bar, then from the start of the bar to 18:00.
+// [startMin, endMin], or null when the day has no such hour.
+function firstFreeHour(slots) {
+  const taken = slots.map(s => [timeStringToMinutes(s.start), timeStringToMinutes(s.end)]);
+  const barStart = SCHEDULE_HOUR_START * 60;
+  const barEnd = SCHEDULE_HOUR_END * 60;
+  const evening = Math.max(barStart, Math.min(18 * 60, barEnd));
+  const starts = [];
+  for (let m = evening; m + 60 <= barEnd; m += SLOT_GRANULARITY_MIN) starts.push(m);
+  for (let m = barStart; m < evening && m + 60 <= barEnd; m += SLOT_GRANULARITY_MIN) starts.push(m);
+  for (const m of starts) {
+    if (taken.every(([a, b]) => m + 60 < a || m > b)) return [m, m + 60];
+  }
+  return null;
 }
 
 // Applies an edit made in the inline from/to editor: reads both time inputs
@@ -3059,10 +3156,10 @@ function resetForm() {
   document.getElementById("feedback-screen").classList.add("hidden");
   document.getElementById("form-screen").classList.remove("hidden");
   // selectedTeacher is NOT cleared: it comes from the link, not a picker, and
-  // the teacher is still the same person after saving.
-  document.getElementById("holiday-entries").innerHTML = "";
-  preservedHolidayText = [];
-  clearCurrentSchedule();
+  // the teacher is still the same person after saving. Nothing else is
+  // cleared either: after a refused save her changes are still unsaved and
+  // stay in the editor and the holidays, and after a confirmed save
+  // rebaseAfterSave() has already made them the new starting point.
   switchLanguage(currentLang);
   window.scrollTo(0, 0);
 }
@@ -3163,6 +3260,7 @@ async function submitForm() {
   if (IS_PREVIEW) {
     console.log("Preview mode - form data:", JSON.stringify(data, null, 2));
     await new Promise(r => setTimeout(r, 800)); // simulate network delay
+    rebaseAfterSave();
     showFeedback("success", new Date().toLocaleString());
     btn.disabled = false;
     btn.innerHTML = origHTML;
@@ -3175,19 +3273,54 @@ async function submitForm() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    const result = await resp.json();
+    let result = null;
+    try {
+      result = await resp.json();
+    } catch (parseError) {
+      result = null;  // a 5xx can answer HTML; that is the generic error below
+    }
 
-    if (result.error) {
-      showFeedback("error", result.error);
-    } else {
+    // Saved only when the server says so: a plain ok AND status "ok", the
+    // same test submitSuggestion() uses. An {error} answer, a 503 or 422
+    // {detail} or an unreadable body is not a save.
+    if (resp.ok && result && !result.error && result.status === "ok") {
+      rebaseAfterSave(result.timestamp);
       showFeedback("success", result.timestamp);
+    } else {
+      showFeedback("error", saveErrorText(result));
     }
   } catch (e) {
-    showFeedback("error", e.message);
+    showFeedback("error", saveErrorText(null));  // no answer at all: not confirmed either
   }
 
   btn.disabled = false;
   btn.innerHTML = origHTML;
+}
+
+// After a confirmed save, what the editor holds IS the saved state: make it
+// the new starting point, so the next save sends only what changes from here
+// (collectData's per-day "no_change"), and date the header with this save.
+function rebaseAfterSave(timestamp) {
+  if (!editorState) return;
+  originalState = {
+    general: JSON.parse(JSON.stringify(editorState.general)),
+    urgent: JSON.parse(JSON.stringify(editorState.urgent)),
+  };
+  if (currentScheduleData && typeof timestamp === "string" && timestamp) {
+    currentScheduleData.timestamp = timestamp;
+    currentScheduleData.source = "link";
+  }
+}
+
+// The words after "Algo salió mal:" for a save that was not confirmed: the
+// server's own sentence when it sent one, otherwise a plain statement (a 422
+// detail is a list, and an HTML error page has no words for her).
+function saveErrorText(result) {
+  if (result && typeof result.error === "string" && result.error) return result.error;
+  if (result && typeof result.detail === "string" && result.detail) return result.detail;
+  return currentLang === "en"
+    ? "the save could not be confirmed."
+    : "no se ha podido confirmar el guardado.";
 }
 
 function showFeedback(type, detail) {
