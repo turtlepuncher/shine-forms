@@ -136,16 +136,43 @@ const ShineCalc = (() => {
     return { total, breakdown };
   }
 
+  // Weekday of a 'YYYY-MM-DD' calendar date (0 = Sunday ... 6 = Saturday),
+  // read from its own three numbers, so a visitor in any time zone gets the
+  // weekday the server prices. new Date('YYYY-MM-DD') is UTC midnight, which
+  // the local getters read as the day before anywhere west of UTC. Anything
+  // that is not a real calendar date gives -1: neither Saturday nor Sunday.
+  function _weekday(dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+    if (!m) return -1;
+    const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+    const date = new Date(Date.UTC(y, mo, d));
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo || date.getUTCDate() !== d) return -1;
+    return date.getUTCDay();
+  }
+
+  // Today's date in Madrid as 'YYYY-MM-DD', built from the formatter's parts
+  // (never from a locale's printed text): the day the checkout Worker and the
+  // server count as "today". If Intl cannot give it, the device's own date.
+  function _madridToday() {
+    try {
+      const parts = {};
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date()).forEach(p => { parts[p.type] = p.value; });
+      if (/^\d{4}$/.test(parts.year) && /^\d{2}$/.test(parts.month) && /^\d{2}$/.test(parts.day)) {
+        return `${parts.year}-${parts.month}-${parts.day}`;
+      }
+    } catch (e) { /* fall through to the device's date */ }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
   function _isSaturday(dateStr) {
-    if (!dateStr) return false;
-    const d = new Date(dateStr);
-    return d.getDay() === 6;
+    return _weekday(dateStr) === 6;
   }
 
   function _isSunday(dateStr) {
-    if (!dateStr) return false;
-    const d = new Date(dateStr);
-    return d.getDay() === 0;
+    return _weekday(dateStr) === 0;
   }
 
   function _isHoliday(dateStr, holidays) {
@@ -155,11 +182,7 @@ const ShineCalc = (() => {
 
   function _isToday(dateStr) {
     if (!dateStr) return false;
-    const today = new Date();
-    const d = new Date(dateStr);
-    return d.getFullYear() === today.getFullYear()
-      && d.getMonth() === today.getMonth()
-      && d.getDate() === today.getDate();
+    return dateStr === _madridToday();
   }
 
   return { evaluate };
